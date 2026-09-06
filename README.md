@@ -48,7 +48,9 @@ go build .
 
 The release workflow runs only for `v*` tags. Terraform Registry publication
 also requires repository secrets named `GPG_PRIVATE_KEY` and `PASSPHRASE`, and
-the matching public key must be registered with the Registry namespace.
+the matching public key must be registered with the Registry namespace. The
+release key is published in [`KEYS`](KEYS), with fingerprint
+`E67F 4151 E8D8 688D 7D41 B854 D9E8 CF6D DCA9 906B`.
 
 ## License
 
