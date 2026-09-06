@@ -1,0 +1,55 @@
+# Terraform Provider for HeteroCloud
+
+This provider manages HeteroCloud Flow services, Flash gVisor containers, and
+Syouyu S3-compatible buckets. It uses the HeteroCloud service-account API and
+waits for asynchronous control-plane operations to converge.
+
+## Requirements
+
+- Terraform 1.8 or later
+- A HeteroCloud organization and project
+- A service-account API key with the actions required by the managed resources
+
+Keep API keys out of Terraform configuration and state:
+
+```sh
+export HETEROCLOUD_API_KEY='hc_...'
+export HETEROCLOUD_ORGANIZATION_ID='0198a118-073f-79e4-9ca4-0c1c2501c031'
+terraform init
+terraform apply
+```
+
+```hcl
+terraform {
+  required_providers {
+    heterocloud = {
+      source  = "ipa-cyberlab/heterocloud"
+      version = "~> 0.1"
+    }
+  }
+}
+
+provider "heterocloud" {}
+```
+
+See [`examples/complete`](examples/complete) for Flow, Flash, and Syouyu in one
+configuration. Flash ingress allow/deny CIDRs and outbound network policy are
+first-class Terraform attributes. Project creation and IAM bootstrap remain
+console operations in this initial provider release.
+
+## Development
+
+```sh
+gofmt -w .
+go test ./...
+go vet ./...
+go build .
+```
+
+The release workflow runs only for `v*` tags. Terraform Registry publication
+also requires repository secrets named `GPG_PRIVATE_KEY` and `PASSPHRASE`, and
+the matching public key must be registered with the Registry namespace.
+
+## License
+
+MIT
