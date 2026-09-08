@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -54,14 +55,29 @@ func flashEndpointMode(value types.String) string {
 }
 
 func validateFlashContract(model flashServiceModel, diagnostics *diag.Diagnostics) {
-	if model.EndpointMode.ValueString() == "load_balancer" {
+	endpointMode := model.EndpointMode.ValueString()
+	if endpointMode == "load_balancer" || endpointMode == "web" {
 		for name, value := range map[string]types.String{"exposure_type": model.ExposureType, "traffic_mode": model.TrafficMode} {
 			expected := "public"
 			if name == "traffic_mode" {
 				expected = "forwarded"
 			}
 			if !value.IsNull() && !value.IsUnknown() && value.ValueString() != expected {
-				diagnostics.AddAttributeError(path.Root(name), "Invalid load balancer exposure", "endpoint_mode load_balancer requires exposure_type public and traffic_mode forwarded.")
+				diagnostics.AddAttributeError(path.Root(name), "Invalid Flash endpoint exposure", fmt.Sprintf("endpoint_mode %s requires exposure_type public and traffic_mode forwarded.", endpointMode))
+			}
+		}
+	}
+	if endpointMode == "web" {
+		validateFlashWebPorts(model.Ports, diagnostics)
+		for _, rule := range []struct {
+			name  string
+			value types.Set
+		}{
+			{"allowed_source_cidrs", model.AllowedSourceCIDRs},
+			{"denied_source_cidrs", model.DeniedSourceCIDRs},
+		} {
+			if !rule.value.IsNull() && !rule.value.IsUnknown() && len(rule.value.Elements()) > 0 {
+				diagnostics.AddAttributeError(path.Root(rule.name), "Invalid Flash web source CIDRs", fmt.Sprintf("endpoint_mode web does not support %s; omit it or use an empty set.", rule.name))
 			}
 		}
 	}
@@ -96,6 +112,28 @@ func validateFlashContract(model flashServiceModel, diagnostics *diag.Diagnostic
 	}
 	if known(replicas) && ((known(min) && replicas.ValueInt64() < min.ValueInt64()) || (known(max) && replicas.ValueInt64() > max.ValueInt64())) {
 		diagnostics.AddAttributeError(path.Root("replicas"), "Invalid Flash replicas", "replicas must be within the autoscaling min_replicas and max_replicas bounds.")
+	}
+}
+
+func validateFlashWebPorts(ports types.List, diagnostics *diag.Diagnostics) {
+	if ports.IsUnknown() {
+		return
+	}
+	if ports.IsNull() || len(ports.Elements()) != 1 {
+		diagnostics.AddAttributeError(path.Root("ports"), "Invalid Flash web ports", "endpoint_mode web requires exactly one TCP port.")
+		return
+	}
+	port := ports.Elements()[0].(types.Object)
+	if port.IsUnknown() {
+		return
+	}
+	if port.IsNull() {
+		diagnostics.AddAttributeError(path.Root("ports").AtListIndex(0), "Invalid Flash web port", "endpoint_mode web requires a non-null TCP port.")
+		return
+	}
+	protocol := port.Attributes()["protocol"].(types.String)
+	if !protocol.IsUnknown() && protocol.ValueString() != "tcp" {
+		diagnostics.AddAttributeError(path.Root("ports").AtListIndex(0).AtName("protocol"), "Invalid Flash web protocol", "endpoint_mode web requires protocol tcp.")
 	}
 }
 

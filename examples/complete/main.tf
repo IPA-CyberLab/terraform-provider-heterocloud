@@ -55,6 +55,22 @@ resource "heterocloud_flash_service" "game" {
   arguments                 = []
 }
 
+resource "heterocloud_flash_service" "website" {
+  project_id = var.project_id
+  name       = "website"
+  image      = "nginx:stable"
+
+  endpoint_mode = "web"
+  exposure_type = "public"
+  traffic_mode  = "forwarded"
+
+  ports = [{
+    name           = "http"
+    protocol       = "tcp"
+    container_port = 80
+  }]
+}
+
 resource "heterocloud_syouyu_bucket" "assets" {
   project_id    = var.project_id
   name          = "persistent-assets"

@@ -75,12 +75,49 @@ is required, and each supplied target must be an integer from 1 through 100.
 CPU-only, memory-only, and combined targets are supported.
 
 The flat Terraform attribute `endpoint_mode` maps to `exposure.endpoint_mode`
-in the API JSON. It defaults to `ip`; its only other value is `load_balancer`,
-which requires `exposure_type = "public"` and `traffic_mode = "forwarded"`
+in the API JSON. It defaults to `ip`; other values are `load_balancer` and `web`,
+both of which require `exposure_type = "public"` and `traffic_mode = "forwarded"`
 (both defaults). Autoscaling can also be used with `endpoint_mode = "ip"`.
 Imports and refreshes retain autoscaling settings and endpoint mode. Older
 API specifications without endpoint mode normalize to `ip`, and absent or
 null autoscaling normalizes to Terraform `null`.
+
+## Web Endpoints
+
+`endpoint_mode = "web"` exposes an HTTPS hostname without a user-facing port:
+clients use `https://<hostname>` without a `:port` suffix. Web mode requires
+public, forwarded exposure and exactly one port with `protocol = "tcp"`.
+UDP, multiple ports, and missing ports are rejected. `container_port` specifies
+the backend target, not a port to append to the HTTPS URL. Omit `service_port`
+in web configurations; any control-plane service-port allocation is not the
+user-facing HTTPS port. The control plane supplies endpoint details through
+the resource's computed `status_json`.
+
+Web mode does not support source CIDR filtering. Both `allowed_source_cidrs`
+and `denied_source_cidrs` must be omitted, `null`, or empty (`[]`). Nonempty
+sets produce attribute-specific Terraform diagnostics. Validation of unknown
+values is deferred until they resolve.
+
+```hcl
+resource "heterocloud_flash_service" "website" {
+  project_id = var.project_id
+  name       = "website"
+  image      = "nginx:stable"
+
+  endpoint_mode = "web"
+  exposure_type = "public"
+  traffic_mode  = "forwarded"
+
+  ports = [{
+    name           = "http"
+    protocol       = "tcp"
+    container_port = 80
+  }]
+}
+```
+
+Web mode can also use the optional `autoscaling` object above. Existing `ip`
+and `load_balancer` behavior, including TCP/UDP port support, is unchanged.
 
 Import an existing service by service UUID:
 
