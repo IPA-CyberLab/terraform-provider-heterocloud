@@ -27,6 +27,13 @@ resource "heterocloud_flash_service" "game" {
   memory_mib            = 2048
   ephemeral_storage_gib = 10
 
+  autoscaling = {
+    min_replicas                      = 2
+    max_replicas                      = 8
+    target_cpu_utilization_percent    = 60
+    target_memory_utilization_percent = 75
+  }
+
   ports = [{
     name           = "game-udp"
     protocol       = "udp"
@@ -35,6 +42,7 @@ resource "heterocloud_flash_service" "game" {
 
   exposure_type        = "public"
   traffic_mode         = "forwarded"
+  endpoint_mode        = "load_balancer"
   allowed_source_cidrs = []
   denied_source_cidrs  = []
 

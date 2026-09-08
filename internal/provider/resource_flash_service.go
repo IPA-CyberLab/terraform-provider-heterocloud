@@ -25,6 +25,7 @@ import (
 
 var _ resource.Resource = &flashServiceResource{}
 var _ resource.ResourceWithImportState = &flashServiceResource{}
+var _ resource.ResourceWithValidateConfig = &flashServiceResource{}
 
 var flashPortAttributeTypes = map[string]attr.Type{
 	"name":           types.StringType,
@@ -43,12 +44,14 @@ type flashServiceModel struct {
 	Region                  types.String `tfsdk:"region"`
 	Image                   types.String `tfsdk:"image"`
 	Replicas                types.Int64  `tfsdk:"replicas"`
+	Autoscaling             types.Object `tfsdk:"autoscaling"`
 	CPUMillis               types.Int64  `tfsdk:"cpu_millis"`
 	MemoryMiB               types.Int64  `tfsdk:"memory_mib"`
 	EphemeralStorageGiB     types.Int64  `tfsdk:"ephemeral_storage_gib"`
 	Ports                   types.List   `tfsdk:"ports"`
 	ExposureType            types.String `tfsdk:"exposure_type"`
 	TrafficMode             types.String `tfsdk:"traffic_mode"`
+	EndpointMode            types.String `tfsdk:"endpoint_mode"`
 	AllowedSourceCIDRs      types.Set    `tfsdk:"allowed_source_cidrs"`
 	DeniedSourceCIDRs       types.Set    `tfsdk:"denied_source_cidrs"`
 	EgressMode              types.String `tfsdk:"egress_mode"`
@@ -78,6 +81,7 @@ type flashSpec struct {
 	Region              string                     `json:"region"`
 	Image               string                     `json:"image"`
 	Replicas            int64                      `json:"replicas"`
+	Autoscaling         *flashAutoscaling          `json:"autoscaling,omitempty"`
 	CPUMillis           int64                      `json:"cpu_millis"`
 	MemoryMiB           int64                      `json:"memory_mib"`
 	EphemeralStorageGiB int64                      `json:"ephemeral_storage_gib"`
@@ -100,6 +104,7 @@ type flashPort struct {
 type flashExposure struct {
 	Type               string   `json:"type"`
 	TrafficMode        string   `json:"traffic_mode"`
+	EndpointMode       string   `json:"endpoint_mode"`
 	AllowedSourceCIDRs []string `json:"allowed_source_cidrs"`
 	DeniedSourceCIDRs  []string `json:"denied_source_cidrs"`
 }
@@ -130,6 +135,8 @@ func (r *flashServiceResource) Schema(_ context.Context, _ resource.SchemaReques
 	attributes["region"] = schema.StringAttribute{MarkdownDescription: "Deployment region.", Optional: true, Computed: true, Default: stringdefault.StaticString("heteronet-global")}
 	attributes["image"] = schema.StringAttribute{MarkdownDescription: "OCI image reference.", Required: true, Validators: []validator.String{stringvalidator.LengthBetween(1, 512)}}
 	attributes["replicas"] = schema.Int64Attribute{MarkdownDescription: "Desired gVisor sandbox replicas.", Optional: true, Computed: true, Default: int64default.StaticInt64(1), Validators: []validator.Int64{int64validator.Between(1, 100_000)}}
+	attributes["autoscaling"] = flashAutoscalingSchema()
+	attributes["endpoint_mode"] = schema.StringAttribute{MarkdownDescription: "`ip` (default) or `load_balancer`. Load balancers require public, forwarded exposure.", Optional: true, Computed: true, Default: stringdefault.StaticString("ip"), Validators: []validator.String{stringvalidator.OneOf("ip", "load_balancer")}}
 	attributes["cpu_millis"] = schema.Int64Attribute{MarkdownDescription: "CPU limit per replica in millicores.", Optional: true, Computed: true, Default: int64default.StaticInt64(500), Validators: []validator.Int64{int64validator.Between(10, 100_000_000)}}
 	attributes["memory_mib"] = schema.Int64Attribute{MarkdownDescription: "Memory limit per replica in MiB.", Optional: true, Computed: true, Default: int64default.StaticInt64(512), Validators: []validator.Int64{int64validator.Between(16, 1_048_576)}}
 	attributes["ephemeral_storage_gib"] = schema.Int64Attribute{MarkdownDescription: "Ephemeral disk limit per replica, including the image, in GiB.", Optional: true, Computed: true, Default: int64default.StaticInt64(10), Validators: []validator.Int64{int64validator.Between(1, 1_000_000)}}
@@ -258,6 +265,7 @@ func (r *flashServiceResource) ImportState(ctx context.Context, req resource.Imp
 }
 
 func flashSpecFromModel(ctx context.Context, model flashServiceModel, diagnostics *diag.Diagnostics) flashSpec {
+	validateFlashContract(model, diagnostics)
 	var portModels []flashPortModel
 	if !model.Ports.IsNull() && !model.Ports.IsUnknown() {
 		diagnostics.Append(model.Ports.ElementsAs(ctx, &portModels, false)...)
@@ -281,11 +289,13 @@ func flashSpecFromModel(ctx context.Context, model flashServiceModel, diagnostic
 		diagnostics.AddError("Invalid Flash metadata_json", err.Error())
 	}
 	return flashSpec{
-		Region: model.Region.ValueString(), Image: model.Image.ValueString(), Replicas: model.Replicas.ValueInt64(),
+		Autoscaling: flashAutoscalingFromModel(model.Autoscaling),
+		Region:      model.Region.ValueString(), Image: model.Image.ValueString(), Replicas: model.Replicas.ValueInt64(),
 		CPUMillis: model.CPUMillis.ValueInt64(), MemoryMiB: model.MemoryMiB.ValueInt64(),
 		EphemeralStorageGiB: model.EphemeralStorageGiB.ValueInt64(), Ports: ports,
 		Exposure: flashExposure{
-			Type: model.ExposureType.ValueString(), TrafficMode: model.TrafficMode.ValueString(),
+			EndpointMode: flashEndpointMode(model.EndpointMode),
+			Type:         model.ExposureType.ValueString(), TrafficMode: model.TrafficMode.ValueString(),
 			AllowedSourceCIDRs: stringSliceFromSet(ctx, model.AllowedSourceCIDRs, diagnostics),
 			DeniedSourceCIDRs:  stringSliceFromSet(ctx, model.DeniedSourceCIDRs, diagnostics),
 		},
@@ -341,12 +351,17 @@ func setFlashState(ctx context.Context, model *flashServiceModel, service *clien
 	model.Region = types.StringValue(spec.Region)
 	model.Image = types.StringValue(spec.Image)
 	model.Replicas = types.Int64Value(spec.Replicas)
+	model.Autoscaling = flashAutoscalingToModel(spec.Autoscaling)
 	model.CPUMillis = types.Int64Value(spec.CPUMillis)
 	model.MemoryMiB = types.Int64Value(spec.MemoryMiB)
 	model.EphemeralStorageGiB = types.Int64Value(spec.EphemeralStorageGiB)
 	model.Ports = objectList(ctx, types.ObjectType{AttrTypes: flashPortAttributeTypes}, portValues, model.Ports)
 	model.ExposureType = types.StringValue(spec.Exposure.Type)
 	model.TrafficMode = types.StringValue(spec.Exposure.TrafficMode)
+	if spec.Exposure.EndpointMode == "" {
+		spec.Exposure.EndpointMode = "ip"
+	}
+	model.EndpointMode = types.StringValue(spec.Exposure.EndpointMode)
 	model.AllowedSourceCIDRs = setFromStrings(ctx, model.AllowedSourceCIDRs, spec.Exposure.AllowedSourceCIDRs, diagnostics)
 	model.DeniedSourceCIDRs = setFromStrings(ctx, model.DeniedSourceCIDRs, spec.Exposure.DeniedSourceCIDRs, diagnostics)
 	model.EgressMode = types.StringValue(spec.Egress.Mode)
