@@ -18,8 +18,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-const defaultEndpoint = "https://heterocloud.example.com"
-
 var _ provider.Provider = &HeteroCloudProvider{}
 
 type HeteroCloudProvider struct {
@@ -50,7 +48,7 @@ func (p *HeteroCloudProvider) Schema(_ context.Context, _ provider.SchemaRequest
 		MarkdownDescription: "Manage HeteroCloud Flow, Flash, and Syouyu resources through the public control-plane API.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "HeteroCloud API origin. May also be set with `HETEROCLOUD_ENDPOINT`.",
+				MarkdownDescription: "HeteroCloud API origin. Required unless set with `HETEROCLOUD_ENDPOINT`.",
 				Optional:            true,
 			},
 			"api_key": schema.StringAttribute{
@@ -82,11 +80,14 @@ func (p *HeteroCloudProvider) Configure(ctx context.Context, req provider.Config
 		return
 	}
 
-	endpoint := configuredString(config.Endpoint, "HETEROCLOUD_ENDPOINT", defaultEndpoint, &resp.Diagnostics)
+	endpoint := configuredString(config.Endpoint, "HETEROCLOUD_ENDPOINT", "", &resp.Diagnostics)
 	apiKey := configuredString(config.APIKey, "HETEROCLOUD_API_KEY", "", &resp.Diagnostics)
 	organizationID := configuredString(config.OrganizationID, "HETEROCLOUD_ORGANIZATION_ID", "", &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if endpoint == "" {
+		resp.Diagnostics.AddError("Missing HeteroCloud endpoint", "Set endpoint or HETEROCLOUD_ENDPOINT.")
 	}
 	if apiKey == "" {
 		resp.Diagnostics.AddError("Missing HeteroCloud API key", "Set api_key or HETEROCLOUD_API_KEY to a service-account API key.")

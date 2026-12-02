@@ -55,3 +55,8 @@ release key is published in [`KEYS`](KEYS), with fingerprint
 ## License
 
 MIT
+
+## Deployment configuration
+
+Keep production endpoints, host inventories, runtime values, and incident evidence in access-controlled deployment storage. Supply installation-specific settings through environment variables or a private Helm values file. Public examples use documentation addresses.
+Set the provider `endpoint` or `HETEROCLOUD_ENDPOINT` before planning resources.
